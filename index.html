@@ -19,7 +19,11 @@ h2{color:#7dd3fc}
 <div class="container">
 <h1>Multi-IP CDN Detector</h1>
 <p>CDN IPv4 Range Checker</p>
-<input id="cidr" placeholder="123.123.123.0/24">
+<textarea id="cidr" rows="6"
+placeholder="IP adresleri şu ýere ýaz:
+104.16.0.1
+104.16.0.2
+1.1.1.1"></textarea>
 <button onclick="detect()">Detect CDN</button>
 <div id="result"></div>
 <p class="small">Official published IPv4 ranges. Results indicate range overlap, not ownership verification of every IP.</p>
@@ -84,11 +88,56 @@ function findOverlap(target, prefixes){
  return merged;
 }
 
-async function detect(){
- const result=document.getElementById("result");
- result.innerHTML="<h2>Loading official CDN ranges...</h2>";
 
- try{
+async function detect(){
+  const result = document.getElementById("result");
+  result.innerHTML = "<h2>Cloudflare IP barlanýar...</h2>";
+
+  try {
+    const text = document.getElementById("cidr").value;
+
+    const ips = [...new Set(
+      text.split(/[\s,;]+/).filter(Boolean)
+    )];
+
+    const data = await getJSON(
+      "https://cdn-ip-detector.mekanyazyyew62.workers.dev"
+    );
+
+    const ranges = data.ipv4 || [];
+
+    const found = [];
+
+    for (const ip of ips) {
+      try {
+        const n = ipNum(ip);
+
+        const match = ranges.some(cidr => {
+          const r = parseCIDR(cidr);
+          return n >= r.start && n <= r.end;
+        });
+
+        if (match) found.push(ip);
+      } catch(e) {}
+    }
+
+    result.innerHTML =
+      "<h2>Cloudflare IP Results</h2>" +
+      "<div class='result'>" +
+      "Barlanan IP: " + ips.length +
+      "<br>Cloudflare IP: " + found.length +
+      "</div>" +
+      "<div class='result'>" +
+      (found.length
+        ? found.map(ip => "<p>" + ip + "</p>").join("")
+        : "Cloudflare IP tapylmady.") +
+      "</div>";
+
+  } catch(e) {
+    result.innerHTML = "Error: " + e.message;
+  }
+}
+try{
   const target=parseCIDR(document.getElementById("cidr").value);
   if(target.size>65536) throw Error("Use /16 or a smaller range.");
 
