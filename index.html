@@ -93,16 +93,18 @@ async function detect(){
   if(target.size>65536) throw Error("Use /16 or a smaller range.");
 
   const jobs=[
-   {
-    name:"Cloudflare",
-    color:"#f59e0b",
-    load:async()=>{
-     const [v4]=await Promise.all([
-      getText("https://www.cloudflare.com/ips-v4")
-     ]);
-     return parseLines(v4);
-    }
-   },
+   
+{
+  name: "Cloudflare",
+  color: "#f59e0b",
+  load: async () => {
+    const data = await getJSON(
+      "https://cdn-ip-detector.mekanyazyyew62.workers.dev"
+    );
+    return data.ipv4 || [];
+  }
+},
+   
    {
     name:"Amazon CloudFront",
     color:"#38bdf8",
