@@ -1,221 +1,104 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Multi-IP CDN Detector</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi IP Scanner</title>
 <style>
 body {
-  background:#101827;
-  color:white;
-  font-family:Arial,sans-serif;
-  padding:20px;
+  background: #101827;
+  color: white;
+  font-family: Arial;
+  padding: 20px;
 }
 .container {
-  max-width:650px;
-  margin:auto;
-  background:#1e293b;
-  padding:20px;
-  border-radius:14px;
+  max-width: 650px;
+  margin: auto;
+  background: #1e293b;
+  padding: 20px;
+  border-radius: 14px;
 }
-h1 {color:#38bdf8}
-h2 {color:#7dd3fc;font-size:19px}
-input,button {
-  width:100%;
-  padding:13px;
-  margin:9px 0;
-  box-sizing:border-box;
-  border-radius:8px;
-  border:0;
+input, button {
+  width: 100%;
+  padding: 13px;
+  margin: 9px 0;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 7px;
 }
 button {
-  background:#0284c7;
-  color:white;
-  font-weight:bold;
-  cursor:pointer;
+  background: #0284c7;
+  color: white;
+  font-weight: bold;
 }
-button:hover {background:#0369a1}
 .result {
-  background:#334155;
-  padding:12px;
-  margin:9px 0;
-  border-radius:8px;
-  overflow-wrap:anywhere;
+  background: #334155;
+  padding: 12px;
+  margin: 9px 0;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
 }
-.small {color:#cbd5e1;font-size:13px}
+h2 { color: #7dd3fc; }
 </style>
 </head>
 <body>
 <div class="container">
-<h1>Multi-IP CDN Detector</h1>
-<p>Domain or IPv4 CIDR scanner</p>
+<h1>Multi IP Scanner</h1>
+<p>IPv4 CIDR Scanner</p>
 
-<h2>Domain Scanner</h2>
-<input id="domain" placeholder="example.com">
-<button onclick="scanDomain()">Detect CDN & IPs</button>
-
-<div id="domainResult"></div>
-
-<hr>
-
-<h2>IPv4 CIDR Calculator</h2>
 <input id="cidr" placeholder="123.123.123.0/24">
-<button onclick="scanCIDR()">Calculate CIDR</button>
+<button onclick="scan()">Generate IP List</button>
 
-<div id="cidrResult"></div>
-<p class="small">
-CDN identification uses visible DNS CNAME records.
-Hidden CDN records may not be detectable.
-</p>
+<div id="result"></div>
 </div>
 
 <script>
-async function dnsQuery(name,type) {
-  const url =
-    "https://cloudflare-dns.com/dns-query?name=" +
-    encodeURIComponent(name) + "&type=" + type;
+function scan() {
+ const value = document.getElementById("cidr").value.trim();
+ const result = document.getElementById("result");
 
-  const response = await fetch(url,{
-    headers:{"accept":"application/dns-json"}
-  });
+ const match = value.match(
+ /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/
+ );
 
-  if(!response.ok) throw new Error("DNS request failed");
-  return await response.json();
-}
+ if (!match) {
+   result.innerHTML = "Invalid CIDR format!";
+   return;
+ }
 
-async function scanDomain() {
-  const domain = document.getElementById("domain")
-    .value.trim().replace(/^https?:\/\//,"").split("/")[0];
+ const octets = match.slice(1,5).map(Number);
+ const prefix = Number(match[5]);
 
-  const out = document.getElementById("domainResult");
+ if (octets.some(x => x > 255) || prefix > 32) {
+   result.innerHTML = "Invalid IP range!";
+   return;
+ }
 
-  if(!/^(?=.{1,253}$)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(domain)) {
-    out.innerHTML = "<div class='result'>Enter a valid domain.</div>";
-    return;
-  }
+ const ip = octets.reduce((a,b) => a * 256 + b);
+ const mask = prefix === 0 ? 0 : (0xffffffff << (32-prefix)) >>> 0;
+ const network = (ip & mask) >>> 0;
+ const total = 2 ** (32-prefix);
 
-  out.innerHTML = "<div class='result'>Scanning DNS...</div>";
+ if (total > 65536) {
+   result.innerHTML = "Range too large. Use /16 or smaller.";
+   return;
+ }
 
-  try {
-    let ips = [];
-    let names = [domain];
-    let cnames = [];
+ let html = `<h2>Total IPs: ${total}</h2>`;
 
-    for(let i=0;i<5;i++) {
-      const current = names[names.length-1];
-      const data = await dnsQuery(current,"CNAME");
+ for (let i=0; i<total; i++) {
+   const n = network + i;
+   const address = [
+     n >>> 24,
+     (n >>> 16) & 255,
+     (n >>> 8) & 255,
+     n & 255
+   ].join(".");
 
-      if(!data.Answer) break;
+   html += `<div class="result">${address}</div>`;
+ }
 
-      const record = data.Answer.find(x=>x.type===5);
-      if(!record) break;
-
-      const target = record.data.replace(/\.$/,"").toLowerCase();
-      if(names.includes(target)) break;
-
-      names.push(target);
-      cnames.push(target);
-    }
-
-    for(const type of ["A","AAAA"]) {
-      const data = await dnsQuery(domain,type);
-      if(data.Answer) {
-        data.Answer.forEach(r=>{
-          if(r.type===1 || r.type===28) ips.push(r.data);
-        });
-      }
-    }
-
-    ips=[...new Set(ips)];
-
-    const hosts=names.join(" ").toLowerCase();
-    let providers=[];
-
-    if(/cloudflare\.net|cfargotunnel\.com|pages\.dev/.test(hosts))
-      providers.push("Cloudflare");
-
-    if(/cloudfront\.net/.test(hosts))
-      providers.push("Amazon CloudFront");
-
-    if(/akamai\.net|akamaiedge\.net|akamaized\.net/.test(hosts))
-      providers.push("Akamai");
-
-    if(/fastly\.net|fastlylb\.net/.test(hosts))
-      providers.push("Fastly");
-
-    let html="<div class='result'>";
-    html+="<h2>Scan Results</h2>";
-    html+="<p>Domain: "+domain+"</p>";
-    html+="<p>Unique IP addresses: "+ips.length+"</p>";
-    html+="<p><b>CDN: "+(providers.length?providers.join(", "):"Not confirmed")+"</b></p>";
-
-    if(cnames.length) {
-      html+="<p>CNAME records:</p>";
-      cnames.forEach(x=>html+="<p>"+x+"</p>");
-    }
-
-    if(ips.length) {
-      html+="<h2>IP Addresses</h2>";
-      ips.forEach((ip,i)=>{
-        html+="<p>"+(i+1)+". "+ip+"</p>";
-      });
-    } else {
-      html+="<p>No IP records found.</p>";
-    }
-
-    html+="</div>";
-    out.innerHTML=html;
-
-  } catch(e) {
-    out.innerHTML="<div class='result'>DNS scan failed. Try again.</div>";
-  }
-}
-
-function scanCIDR() {
-  const value=document.getElementById("cidr").value.trim();
-  const out=document.getElementById("cidrResult");
-  const parts=value.split("/");
-
-  if(parts.length!==2) {
-    out.innerHTML="<div class='result'>Use format: 123.123.123.0/24</div>";
-    return;
-  }
-
-  const octets=parts[0].split(".").map(Number);
-  const prefix=Number(parts[1]);
-
-  if(octets.length!==4 ||
-     octets.some(x=>!Number.isInteger(x)||x<0||x>255) ||
-     !Number.isInteger(prefix)||prefix<0||prefix>32) {
-    out.innerHTML="<div class='result'>Invalid IPv4 CIDR.</div>";
-    return;
-  }
-
-  const ip=octets.reduce((n,x)=>(n<<8n)+BigInt(x),0n);
-  const mask=prefix===0?0n:
-    ((0xFFFFFFFFn << BigInt(32-prefix)) & 0xFFFFFFFFn);
-
-  const network=ip & mask;
-  const broadcast=network | (0xFFFFFFFFn ^ mask);
-
-  function format(n) {
-    return [24n,16n,8n,0n]
-      .map(s=>Number((n>>s)&255n)).join(".");
-  }
-
-  const count=1n << BigInt(32-prefix);
-  const maskText=format(mask);
-
-  out.innerHTML=
-    "<div class='result'>"+
-    "<h2>CIDR Results</h2>"+
-    "<p>Network: "+format(network)+"/"+prefix+"</p>"+
-    "<p>Subnet mask: "+maskText+"</p>"+
-    "<p>First IP: "+format(network)+"</p>"+
-    "<p>Last IP: "+format(broadcast)+"</p>"+
-    "<p>Total addresses: "+count.toString()+"</p>"+
-    "</div>";
+ result.innerHTML = html;
 }
 </script>
 </body>
